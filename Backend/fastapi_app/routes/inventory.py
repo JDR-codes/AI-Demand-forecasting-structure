@@ -2,7 +2,7 @@
 """
 Inventory Router - Simplified endpoints matching Figma.
 """
-from typing import Optional
+from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -18,11 +18,9 @@ from fastapi_app.schemas.inventory_schema import (
     TransferLogResponse,
 )
 from fastapi_app.services.inventory.dashboard_service import InventoryDashboardService
-from fastapi_app.services.inventory.alert_service import AlertService
 from fastapi_app.services.inventory.inventory_update_service import InventoryUpdateService
 from fastapi_app.services.inventory.export_service import InventoryExportService
 from fastapi_app.services.inventory.transfer_optimization_service import TransferOptimizationService
-from typing import List, Optional
 
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
@@ -45,7 +43,7 @@ def get_inventory_dashboard(
 
 
 # ============================================================================
-# ALERTS
+# ALERTS - Using central Alert system with proper inventory category filtering
 # ============================================================================
 
 @router.get("/alerts")
@@ -57,8 +55,55 @@ def get_inventory_alerts(
     current_user: User = Depends(require_permission_dep("inventory:read")),
     db: Session = Depends(get_db),
 ):
-    """Get inventory alerts."""
-    return AlertService.get_alerts(db, is_read, severity, limit, offset)
+    """
+    Get inventory-related alerts from the central Alert system.
+    Filtered by inventory-related categories.
+    """
+    from fastapi_app.models.alert_model import Alert, AlertCategory, AlertSeverity
+    
+    # Build query
+    query = db.query(Alert)
+    
+    # Filter by inventory-related categories
+    inventory_categories = [
+        AlertCategory.INVENTORY,
+        AlertCategory.REORDER,
+        AlertCategory.EXCESS_STOCK,
+        AlertCategory.TRANSFER,
+    ]
+    query = query.filter(Alert.category.in_(inventory_categories))
+    
+    # Filter by severity - handle both string and enum values
+    if severity is not None:
+        # Try to match enum by value (lowercase strings like "critical", "high")
+        try:
+            # AlertSeverity values are lowercase strings
+            severity_enum = AlertSeverity(severity.lower())
+            query = query.filter(Alert.severity == severity_enum)
+        except ValueError:
+            # If not a valid enum value, try to match by name (uppercase)
+            try:
+                severity_enum = AlertSeverity[severity.upper()]
+                query = query.filter(Alert.severity == severity_enum)
+            except KeyError:
+                # Invalid severity, ignore filter
+                pass
+    
+    if is_read is not None:
+        query = query.filter(Alert.is_read == is_read)
+    
+    # Get total and unread counts
+    total = query.count()
+    unread = query.filter(Alert.is_read == False).count()
+    
+    # Apply pagination
+    items = query.order_by(Alert.created_at.desc()).offset(offset).limit(limit).all()
+    
+    return {
+        "total": total,
+        "unread": unread,
+        "items": items,
+    }
 
 
 @router.post("/alerts/{alert_id}/mark-read")
@@ -67,10 +112,10 @@ def mark_alert_read(
     current_user: User = Depends(require_permission_dep("inventory:write")),
     db: Session = Depends(get_db),
 ):
-    """Mark an alert as read."""
-    if not AlertService.mark_alert_read(db, alert_id):
-        raise HTTPException(status_code=404, detail="Alert not found")
-    return {"message": "Alert marked as read"}
+    """Mark an alert as read using the central Alert system."""
+    from fastapi_app.services.alerts.alert_service import AlertService
+    
+    return AlertService.mark_as_read(db=db, alert_id=alert_id)
 
 
 # ============================================================================
@@ -127,7 +172,11 @@ def approve_transfer_recommendation(
     db: Session = Depends(get_db),
 ):
     """Approve and execute a warehouse stock transfer recommendation."""
-    result = TransferOptimizationService.approve_transfer(db, transfer_id)
+    result = TransferOptimizationService.approve_transfer(
+        db=db, 
+        transfer_id=transfer_id,
+        user_id=current_user.id
+    )
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
     return result
@@ -160,4 +209,19 @@ def get_stock_transfers_list(
     db: Session = Depends(get_db),
 ):
     """Get the log history of warehouse stock transfers."""
-    return TransferOptimizationService.get_transfers(db, status)
+    transfers = TransferOptimizationService.get_transfers(db, status)
+    
+    # Convert to response model
+    return [
+        TransferLogResponse(
+            id=t.id,
+            sku=t.sku,
+            from_warehouse=t.from_warehouse,
+            to_warehouse=t.to_warehouse,
+            transfer_quantity=t.transfer_quantity,
+            priority=t.priority,
+            status=t.status,
+            created_at=t.created_at,
+        )
+        for t in transfers
+    ]

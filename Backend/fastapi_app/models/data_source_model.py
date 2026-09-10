@@ -1,6 +1,6 @@
 # fastapi_app/models/data_source_model.py
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Enum, Float, Text, BigInteger, Index, Boolean, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, Enum, Float, Text, BigInteger, Index, Boolean, ForeignKey, JSON
 from fastapi_app.db.session import Base
 import enum
 from sqlalchemy.orm import relationship
@@ -19,6 +19,9 @@ class DataSourceProvider(str, enum.Enum):
     MYSQL = "MYSQL"
     POSTGRES = "POSTGRES"
     SQLITE = "SQLITE"
+    SQL_SERVER = "SQL_SERVER"
+    ORACLE = "ORACLE"
+    MONGODB = "MONGODB"
     S3 = "S3"
     MINIO = "MINIO"
     CUSTOM = "CUSTOM"
@@ -29,6 +32,16 @@ class DataCategory(str, enum.Enum):
     INVENTORY = "inventory"
     SUPPLIER = "supplier"
     PRODUCTS = "products"
+
+
+class DataSourceSetupStep(str, enum.Enum):
+    SELECT_TYPE = "select_type"
+    CONNECTION_DETAILS = "connection_details"
+    TEST_CONNECTION = "test_connection"
+    SELECT_TABLES = "select_tables"
+    COLUMN_MAPPING = "column_mapping"
+    FINALIZE = "finalize"
+    COMPLETED = "completed"  # For backward compatibility
 
 
 class DataSource(Base):
@@ -42,14 +55,28 @@ class DataSource(Base):
     # Data category - what kind of data this source provides
     data_category = Column(String(50), nullable=False, default="sales")
     
+    # Database connection fields (for database sources)
+    host = Column(String(255), nullable=True)
+    port = Column(Integer, nullable=True)
+    database_name = Column(String(255), nullable=True)
+    username = Column(String(255), nullable=True)
+    password = Column(String(255), nullable=True)
+    
+    # Legacy fields (keep for other source types)
     base_url = Column(String(1024), nullable=True)
     connection_string = Column(String(1024), nullable=True)
     api_key = Column(String(512), nullable=True)
-    username = Column(String(255), nullable=True)
-    password = Column(String(255), nullable=True)
     bucket_name = Column(String(255), nullable=True)
     folder_path = Column(String(1024), nullable=True)
     table_name = Column(String(255), nullable=True)
+    
+    # Database-specific setup fields (only used for DATABASE type)
+    setup_step = Column(String(50), default="select_type", nullable=False)
+    setup_completed = Column(Boolean, default=False)
+    selected_tables = Column(JSON, nullable=True)  # List of table names
+    column_mappings = Column(JSON, nullable=True)  # Dict mapping source columns to target fields
+    template_name = Column(String(255), nullable=True)
+    template_data = Column(JSON, nullable=True)
     
     # Ownership metadata for user/company enforcement during input selection and scheduling
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -124,6 +151,9 @@ class DataSource(Base):
         Index('idx_datasource_health_score', 'health_score'),
         Index('idx_datasource_is_enabled', 'is_enabled'),
         Index('idx_datasource_data_category', 'data_category'),
+        Index('idx_datasource_provider', 'provider'),
+        Index('idx_datasource_setup_step', 'setup_step'),
+        Index('idx_datasource_type_provider', 'type', 'provider'),
     )
 
     def __repr__(self):

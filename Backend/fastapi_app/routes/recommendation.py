@@ -2,10 +2,11 @@
 """
 Recommendation Router - Simplified endpoints for Figma.
 """
-from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks, WebSocket, WebSocketDisconnect
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from datetime import datetime
+import json
 
 from fastapi_app.core.dependencies import get_current_user, require_permission_dep
 from fastapi_app.db.session import get_db
@@ -29,13 +30,19 @@ from fastapi_app.schemas.recommendation_schema import (
     GenerateRecommendationsResponse,
     IgnoreRequest,
     ExecuteRequest,
-    BulkActionResponse
+    BulkActionResponse,
+    BulkExecuteRequest,
+    BulkIgnoreRequest,
+    BulkSummaryRequest,
+    BulkSummaryResponse,
+    RecommendationHistoryResponse
 )
 
 import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/recommendations", tags=["Recommendations"])
+
 
 
 # ============================================================================
@@ -309,7 +316,193 @@ def get_ignored(
 
 
 # ============================================================================
-# HISTORY
+# BULK ACTIONS
+# ============================================================================
+
+@router.post("/bulk/summary", response_model=BulkSummaryResponse)
+def get_bulk_summary(
+    request: BulkSummaryRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("recommendations:read"))
+):
+    """Get summary preview for bulk execution of selected recommendations."""
+    return RecommendationResultService.get_summary_by_ids(db, request.recommendation_ids)
+
+
+@router.post("/bulk/execute", response_model=BulkActionResponse)
+def bulk_execute(
+    request: BulkExecuteRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("recommendations:run"))
+):
+    """Execute multiple recommendations by their IDs."""
+    if not request.recommendation_ids:
+        return BulkActionResponse(
+            success_count=0,
+            failed_count=0,
+            total=0,
+            total_savings=0.0,
+            message="No recommendation IDs provided"
+        )
+    
+    result = RecommendationResultService.execute_all(db, request.recommendation_ids, current_user.id)
+    
+    if result["success_count"] > 0:
+        NotificationService.create_recommendation_notification(
+            db=db,
+            user_id=current_user.id,
+            success=True,
+            count=result["success_count"],
+            message=f"✅ Executed {result['success_count']} recommendations"
+        )
+        manager.send_recommendation_update_sync({
+            "type": "bulk_executed",
+            "count": result["success_count"],
+            "recommendation_ids": request.recommendation_ids,
+            "timestamp": datetime.utcnow().isoformat()
+        })
+    
+    return BulkActionResponse(**result)
+
+
+@router.post("/bulk/ignore", response_model=BulkActionResponse)
+def bulk_ignore(
+    request: BulkIgnoreRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("recommendations:run"))
+):
+    """Ignore multiple recommendations by their IDs."""
+    if not request.recommendation_ids:
+        return BulkActionResponse(
+            success_count=0,
+            failed_count=0,
+            total=0,
+            total_savings=0.0,
+            message="No recommendation IDs provided"
+        )
+    
+    result = RecommendationResultService.ignore_all(db, request.recommendation_ids, current_user.id, request.reason)
+    
+    if result["success_count"] > 0:
+        NotificationService.create_recommendation_notification(
+            db=db,
+            user_id=current_user.id,
+            success=False,
+            count=result["success_count"],
+            message=f"❌ Ignored {result['success_count']} recommendations"
+        )
+        manager.send_recommendation_update_sync({
+            "type": "bulk_ignored",
+            "count": result["success_count"],
+            "recommendation_ids": request.recommendation_ids,
+            "timestamp": datetime.utcnow().isoformat()
+        })
+    
+    return BulkActionResponse(**result)
+
+
+@router.post("/execute-all")
+def execute_all(
+    filter_type: str = Query("all", description="all, critical, high, medium, reorder, procurement"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("recommendations:run"))
+):
+    """Execute all recommendations by filter (legacy/filter-based support)."""
+    ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
+    if not ids:
+        return {
+            "success_count": 0,
+            "failed_count": 0,
+            "total": 0,
+            "total_savings": 0,
+            "message": "No recommendations found"
+        }
+    
+    result = RecommendationResultService.execute_all(db, ids, current_user.id)
+    
+    if result["success_count"] > 0:
+        NotificationService.create_recommendation_notification(
+            db=db,
+            user_id=current_user.id,
+            success=True,
+            count=result["success_count"],
+            message=f"✅ Executed {result['success_count']} recommendations"
+        )
+        manager.send_recommendation_update_sync({
+            "type": "bulk_executed",
+            "count": result["success_count"],
+            "filter_type": filter_type,
+            "timestamp": datetime.utcnow().isoformat()
+        })
+    
+    return result
+
+
+@router.post("/ignore-all")
+def ignore_all(
+    filter_type: str = Query("all", description="all, critical, high, medium, reorder, procurement"),
+    reason: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("recommendations:run"))
+):
+    """Ignore all recommendations by filter (legacy/filter-based support)."""
+    ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
+    if not ids:
+        return {
+            "success_count": 0,
+            "failed_count": 0,
+            "total": 0,
+            "message": "No recommendations found"
+        }
+    
+    result = RecommendationResultService.ignore_all(db, ids, current_user.id, reason)
+    
+    if result["success_count"] > 0:
+        NotificationService.create_recommendation_notification(
+            db=db,
+            user_id=current_user.id,
+            success=False,
+            count=result["success_count"],
+            message=f"❌ Ignored {result['success_count']} recommendations"
+        )
+        manager.send_recommendation_update_sync({
+            "type": "bulk_ignored",
+            "count": result["success_count"],
+            "filter_type": filter_type,
+            "timestamp": datetime.utcnow().isoformat()
+        })
+    
+    return result
+
+
+# ============================================================================
+# WEBSOCKET
+# ============================================================================
+
+@router.websocket("/ws")
+async def websocket_recommendations(
+    websocket: WebSocket,
+    user_id: Optional[int] = Query(None)
+):
+    """WebSocket endpoint for live real-time recommendation updates."""
+    await manager.connect(websocket, channel="recommendations", user_id=user_id)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            try:
+                message = json.loads(data)
+                if message.get("type") == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong", "timestamp": datetime.utcnow().isoformat()}))
+                else:
+                    await websocket.send_text(json.dumps({"status": "connected", "channel": "recommendations"}))
+            except Exception:
+                await websocket.send_text(json.dumps({"status": "connected", "channel": "recommendations"}))
+    except WebSocketDisconnect:
+        manager.disconnect(websocket, channel="recommendations", user_id=user_id)
+
+
+# ============================================================================
+# HISTORY & SINGLE ACTIONS
 # ============================================================================
 
 @router.get("/history")
@@ -325,29 +518,19 @@ def get_history(
     return RecommendationHistoryService.get_history(db, recommendation_id, action, limit, offset)
 
 
-@router.get("/{recommendation_id}")
-def get_recommendation(
+@router.get("/{recommendation_id}/history", response_model=List[RecommendationHistoryResponse])
+def get_recommendation_history(
     recommendation_id: int,
+    limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission_dep("recommendations:read"))
 ):
-    """Get a specific recommendation with details."""
+    """Get audit trail history for a specific recommendation."""
     rec = RecommendationResultService.get_by_id(db, recommendation_id)
     if not rec:
         raise HTTPException(status_code=404, detail="Recommendation not found")
-    
-    # Get history
-    history = RecommendationHistoryService.get_by_recommendation(db, recommendation_id)
-    
-    return {
-        **rec.__dict__,
-        "history": history
-    }
+    return RecommendationHistoryService.get_by_recommendation(db, recommendation_id, limit=limit)
 
-
-# ============================================================================
-# ACTIONS
-# ============================================================================
 
 @router.post("/{recommendation_id}/execute")
 def execute_recommendation(
@@ -373,19 +556,12 @@ def execute_recommendation(
     )
     
     # WebSocket update
-    import asyncio
-    try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(
-            manager.send_dashboard_update({
-                "type": "recommendation_executed",
-                "id": rec.id,
-                "sku": rec.sku,
-                "timestamp": datetime.utcnow().isoformat()
-            })
-        )
-    except RuntimeError:
-        pass
+    manager.send_recommendation_update_sync({
+        "type": "recommendation_executed",
+        "id": rec.id,
+        "sku": rec.sku,
+        "timestamp": datetime.utcnow().isoformat()
+    })
     
     return rec
 
@@ -413,74 +589,36 @@ def ignore_recommendation(
         message=f"❌ Recommendation ignored for {rec.sku}"
     )
     
+    # WebSocket update
+    manager.send_recommendation_update_sync({
+        "type": "recommendation_ignored",
+        "id": rec.id,
+        "sku": rec.sku,
+        "timestamp": datetime.utcnow().isoformat()
+    })
+    
     return rec
 
 
-
-# ============================================================================
-# BULK ACTIONS
-# ============================================================================
-
-@router.post("/execute-all")
-def execute_all(
-    filter_type: str = Query("all", description="all, critical, high, medium, reorder, procurement"),
+@router.get("/{recommendation_id}")
+def get_recommendation(
+    recommendation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission_dep("recommendations:run"))
+    current_user: User = Depends(require_permission_dep("recommendations:read"))
 ):
-    """Execute all recommendations by filter."""
-    ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
-    if not ids:
-        return {
-            "success_count": 0,
-            "failed_count": 0,
-            "total": 0,
-            "total_savings": 0,
-            "message": "No recommendations found"
-        }
+    """Get a specific recommendation with details."""
+    rec = RecommendationResultService.get_by_id(db, recommendation_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
     
-    result = RecommendationResultService.execute_all(db, ids, current_user.id)
+    # Get history
+    history = RecommendationHistoryService.get_by_recommendation(db, recommendation_id)
     
-    if result["success_count"] > 0:
-        NotificationService.create_recommendation_notification(
-            db=db,
-            user_id=current_user.id,
-            success=True,
-            count=result["success_count"],
-            message=f"✅ Executed {result['success_count']} recommendations"
-        )
-    
-    return result
+    return {
+        **rec.__dict__,
+        "history": history
+    }
 
-
-@router.post("/ignore-all")
-def ignore_all(
-    filter_type: str = Query("all", description="all, critical, high, medium, reorder, procurement"),
-    reason: Optional[str] = Query(None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission_dep("recommendations:run"))
-):
-    """Ignore all recommendations by filter."""
-    ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
-    if not ids:
-        return {
-            "success_count": 0,
-            "failed_count": 0,
-            "total": 0,
-            "message": "No recommendations found"
-        }
-    
-    result = RecommendationResultService.ignore_all(db, ids, current_user.id, reason)
-    
-    if result["success_count"] > 0:
-        NotificationService.create_recommendation_notification(
-            db=db,
-            user_id=current_user.id,
-            success=False,
-            count=result["success_count"],
-            message=f"❌ Ignored {result['success_count']} recommendations"
-        )
-    
-    return result
 
 
 # ============================================================================

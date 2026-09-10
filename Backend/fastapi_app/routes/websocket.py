@@ -92,6 +92,29 @@ async def websocket_dashboard(
         manager.disconnect(websocket, channel="dashboard", user_id=user_id)
 
 
+@router.websocket("/ws/recommendations")
+async def websocket_recommendations_global(
+    websocket: WebSocket,
+    user_id: Optional[int] = Query(None)
+):
+    """WebSocket endpoint for recommendation updates."""
+    await manager.connect(websocket, channel="recommendations", user_id=user_id)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            try:
+                msg = json.loads(data)
+                if msg.get("type") == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong", "timestamp": datetime.utcnow().isoformat()}))
+                else:
+                    await websocket.send_text(json.dumps({"status": "connected", "channel": "recommendations"}))
+            except Exception:
+                await websocket.send_text(json.dumps({"status": "connected", "channel": "recommendations"}))
+    except WebSocketDisconnect:
+        manager.disconnect(websocket, channel="recommendations", user_id=user_id)
+
+
+
 @router.websocket("/ws/processing/{job_id}")
 async def websocket_processing(
     websocket: WebSocket,

@@ -69,9 +69,13 @@ from fastapi_app.routes.inventory import router as inventory_router
 from fastapi_app.routes.alerts_router import router as alerts_router
 from fastapi_app.routes.reports_router import router as reports_router
 
+from fastapi_app.routes.settings_router import router as settings_router
+
 # Dashboard & Mock
 from fastapi_app.routes.dashboard import router as dashboard_router
 from fastapi_app.routes.mock_router import router as mock_router
+
+
 
 # ============================================================================
 # LIFESPAN MANAGEMENT
@@ -206,6 +210,9 @@ app.include_router(inventory_router)                 # /api/inventory
 # Alerts & Reports
 app.include_router(alerts_router)                    # /api/alerts
 app.include_router(reports_router)                   # /api/reports
+
+# Settings
+app.include_router(settings_router) 
 
 # Notifications
 app.include_router(notifications_router)             # /api/notifications

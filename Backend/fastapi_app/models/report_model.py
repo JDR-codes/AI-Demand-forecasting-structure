@@ -7,11 +7,14 @@ from fastapi_app.db.session import Base
 
 
 class ReportType(str, enum.Enum):
+    EXECUTIVE_SUMMARY = "executive_summary"
+    DEMAND_SUMMARY = "demand_summary"
     FORECAST_SUMMARY = "forecast_summary"
+    MODEL_PERFORMANCE = "model_performance"
     INVENTORY_HEALTH = "inventory_health"
-    RECOMMENDATION_SUMMARY = "recommendation_summary"
-    SCENARIO_COMPARISON = "scenario_comparison"
-    FULL_SYSTEM = "full_system"
+    STOCKOUT_RISK = "stockout_risk"
+    SIMULATION_REPORT = "simulation_report"
+    CUSTOM_REPORT = "custom_report"
 
 
 class ReportStatus(str, enum.Enum):

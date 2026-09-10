@@ -1,88 +1,162 @@
 # fastapi_app/services/inventory/warehouse_analytics_service.py
 """
-Warehouse Analytics Service - Provides warehouse-level analytics.
+Warehouse Analytics Service
+---------------------------
+Warehouse-level inventory distribution and summary metrics.
 """
+
 from typing import List, Dict, Any
+
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from fastapi_app.models.inventory_model import WarehouseInventory, InventorySKU
+from fastapi_app.models.inventory_model import (
+    WarehouseInventory,
+    InventorySKU,
+)
 
 
 class WarehouseAnalyticsService:
-    """Service for warehouse analytics."""
-    
+    """Provide warehouse analytics."""
+
     @staticmethod
-    def get_warehouse_distribution(db: Session) -> List[Dict[str, Any]]:
-        """Get units distribution by warehouse."""
-        results = db.query(
-            WarehouseInventory.warehouse,
-            func.sum(WarehouseInventory.current_stock).label('total_units')
-        ).group_by(WarehouseInventory.warehouse).all()
-        
-        total = sum(r.total_units for r in results)
-        
+    def get_warehouse_distribution(
+        db: Session,
+    ) -> List[Dict[str, Any]]:
+
+        rows = (
+            db.query(
+                WarehouseInventory.warehouse,
+                func.sum(
+                    WarehouseInventory.current_stock
+                ).label("total_units"),
+            )
+            .group_by(
+                WarehouseInventory.warehouse
+            )
+            .all()
+        )
+
+        total = sum(
+            float(row.total_units or 0)
+            for row in rows
+        )
+
         return [
             {
-                "warehouse": r.warehouse,
-                "total_units": float(r.total_units),
-                "percentage": round((r.total_units / total * 100), 2) if total > 0 else 0,
+                "warehouse": row.warehouse,
+                "total_units":
+                    float(row.total_units or 0),
+                "percentage": round(
+                    (
+                        float(row.total_units or 0)
+                        / total
+                        * 100
+                    )
+                    if total > 0
+                    else 0,
+                    2,
+                ),
             }
-            for r in results
+            for row in rows
         ]
-    
+
     @staticmethod
-    def get_value_distribution(db: Session) -> List[Dict[str, Any]]:
-        """Get inventory value distribution by warehouse."""
-        results = db.query(
-            WarehouseInventory.warehouse,
-            func.sum(WarehouseInventory.current_stock * InventorySKU.unit_cost).label('total_value')
-        ).join(
-            InventorySKU, WarehouseInventory.sku == InventorySKU.sku
-        ).group_by(WarehouseInventory.warehouse).all()
-        
-        total = sum(r.total_value for r in results)
-        
+    def get_value_distribution(
+        db: Session,
+    ) -> List[Dict[str, Any]]:
+
+        rows = (
+            db.query(
+                WarehouseInventory.warehouse,
+                func.sum(
+                    WarehouseInventory.current_stock
+                    * InventorySKU.unit_cost
+                ).label("total_value"),
+            )
+            .join(
+                InventorySKU,
+                WarehouseInventory.sku
+                == InventorySKU.sku,
+            )
+            .group_by(
+                WarehouseInventory.warehouse
+            )
+            .all()
+        )
+
+        total = sum(
+            float(row.total_value or 0)
+            for row in rows
+        )
+
         return [
             {
-                "warehouse": r.warehouse,
-                "inventory_value": float(r.total_value),
-                "percentage": round((r.total_value / total * 100), 2) if total > 0 else 0,
+                "warehouse": row.warehouse,
+                "inventory_value":
+                    float(row.total_value or 0),
+                "percentage": round(
+                    (
+                        float(row.total_value or 0)
+                        / total
+                        * 100
+                    )
+                    if total > 0
+                    else 0,
+                    2,
+                ),
             }
-            for r in results
+            for row in rows
         ]
-    
+
     @staticmethod
-    def get_warehouse_summary(db: Session) -> List[Dict[str, Any]]:
-        """Get warehouse summary with key metrics."""
-        warehouses = db.query(WarehouseInventory.warehouse).distinct().all()
-        summary = []
-        
-        for (warehouse,) in warehouses:
-            inventory = db.query(WarehouseInventory).filter_by(warehouse=warehouse).all()
-            
-            if not inventory:
-                continue
-            
-            total_units = sum(i.current_stock for i in inventory)
-            total_value = 0
-            item_types = set()
-            
-            for i in inventory:
-                sku = db.query(InventorySKU).filter_by(sku=i.sku).first()
-                if sku:
-                    total_value += i.current_stock * sku.unit_cost
-                    if sku.category:
-                        item_types.add(sku.category)
-            
-            region = inventory[0].region if inventory else "Unknown"
-            
-            summary.append({
-                "warehouse": warehouse,
-                "region": region,
-                "total_units": round(total_units, 2),
-                "inventory_value": round(total_value, 2),
-                "item_types": len(item_types),
-            })
-        
-        return summary
+    def get_warehouse_summary(
+        db: Session,
+    ) -> List[Dict[str, Any]]:
+
+        rows = (
+            db.query(
+                WarehouseInventory.warehouse,
+                WarehouseInventory.region,
+                func.sum(
+                    WarehouseInventory.current_stock
+                ).label("total_units"),
+                func.sum(
+                    WarehouseInventory.current_stock
+                    * InventorySKU.unit_cost
+                ).label("inventory_value"),
+                func.count(
+                    func.distinct(
+                        InventorySKU.category
+                    )
+                ).label("item_types"),
+            )
+            .join(
+                InventorySKU,
+                WarehouseInventory.sku
+                == InventorySKU.sku,
+            )
+            .group_by(
+                WarehouseInventory.warehouse,
+                WarehouseInventory.region,
+            )
+            .all()
+        )
+
+        return [
+            {
+                "warehouse": row.warehouse,
+                "region": row.region,
+                "total_units": round(
+                    float(row.total_units or 0),
+                    2,
+                ),
+                "inventory_value": round(
+                    float(row.inventory_value or 0),
+                    2,
+                ),
+                "item_types":
+                    int(row.item_types or 0),
+            }
+            for row in rows
+        ]

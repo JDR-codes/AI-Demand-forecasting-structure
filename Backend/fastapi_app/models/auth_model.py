@@ -27,12 +27,17 @@ class User(Base):
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=True)
     role = relationship("Role", back_populates="users", lazy="joined")
     
+    employee_id = Column(String(50), nullable=True)
+    
     permissions = relationship(
         "Permission",
         secondary=user_permissions,
         backref="users",
         lazy="joined",
     )
+    
+    settings = relationship("UserSettings", back_populates="user", uselist=False)
+    sessions = relationship("UserSession", back_populates="user")
 
     is_active = Column(Boolean, default=True, nullable=False)
     status = Column(String(20), nullable=False, default="active")  # active, inactive, pending

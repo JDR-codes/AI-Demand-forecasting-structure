@@ -1,8 +1,8 @@
 """initial
 
-Revision ID: ab44430e320a
+Revision ID: bfbdcb75a026
 Revises: 
-Create Date: 2026-08-16 18:49:39.889157
+Create Date: 2026-09-08 13:54:41.770973
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'ab44430e320a'
+revision: str = 'bfbdcb75a026'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -267,6 +267,7 @@ def upgrade() -> None:
     sa.Column('password', sa.String(length=255), nullable=False),
     sa.Column('initial_password_hash', sa.String(length=255), nullable=True),
     sa.Column('role_id', sa.Integer(), nullable=True),
+    sa.Column('employee_id', sa.String(length=50), nullable=True),
     sa.Column('is_active', sa.Boolean(), nullable=False),
     sa.Column('status', sa.String(length=20), nullable=False),
     sa.Column('last_login', sa.DateTime(), nullable=True),
@@ -281,22 +282,32 @@ def upgrade() -> None:
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('name', sa.String(length=255), nullable=False),
     sa.Column('type', sa.Enum('API', 'DATABASE', 'CLOUD_STORAGE', 'LOCAL_FOLDER', name='datasourcetype'), nullable=False),
-    sa.Column('provider', sa.Enum('SAP', 'MYSQL', 'POSTGRES', 'SQLITE', 'S3', 'MINIO', 'CUSTOM', name='datasourceprovider'), nullable=True),
+    sa.Column('provider', sa.Enum('SAP', 'MYSQL', 'POSTGRES', 'SQLITE', 'SQL_SERVER', 'ORACLE', 'MONGODB', 'S3', 'MINIO', 'CUSTOM', name='datasourceprovider'), nullable=True),
     sa.Column('data_category', sa.String(length=50), nullable=False),
+    sa.Column('host', sa.String(length=255), nullable=True),
+    sa.Column('port', sa.Integer(), nullable=True),
+    sa.Column('database_name', sa.String(length=255), nullable=True),
+    sa.Column('username', sa.String(length=255), nullable=True),
+    sa.Column('password', sa.String(length=255), nullable=True),
     sa.Column('base_url', sa.String(length=1024), nullable=True),
     sa.Column('connection_string', sa.String(length=1024), nullable=True),
     sa.Column('api_key', sa.String(length=512), nullable=True),
-    sa.Column('username', sa.String(length=255), nullable=True),
-    sa.Column('password', sa.String(length=255), nullable=True),
     sa.Column('bucket_name', sa.String(length=255), nullable=True),
     sa.Column('folder_path', sa.String(length=1024), nullable=True),
     sa.Column('table_name', sa.String(length=255), nullable=True),
+    sa.Column('setup_step', sa.String(length=50), nullable=False),
+    sa.Column('setup_completed', sa.Boolean(), nullable=True),
+    sa.Column('selected_tables', sa.JSON(), nullable=True),
+    sa.Column('column_mappings', sa.JSON(), nullable=True),
+    sa.Column('template_name', sa.String(length=255), nullable=True),
+    sa.Column('template_data', sa.JSON(), nullable=True),
     sa.Column('created_by', sa.Integer(), nullable=True),
     sa.Column('is_enabled', sa.Boolean(), nullable=False),
     sa.Column('status', sa.String(length=50), nullable=False),
     sa.Column('health', sa.String(length=50), nullable=False),
     sa.Column('sync_frequency', sa.String(length=50), nullable=False),
     sa.Column('last_sync', sa.DateTime(), nullable=True),
+    sa.Column('last_sync_watermark', sa.String(length=255), nullable=True),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('record_count', sa.BigInteger(), nullable=True),
     sa.Column('health_score', sa.Float(), nullable=True),
@@ -311,9 +322,12 @@ def upgrade() -> None:
     op.create_index('idx_datasource_health', 'data_sources', ['health'], unique=False)
     op.create_index('idx_datasource_health_score', 'data_sources', ['health_score'], unique=False)
     op.create_index('idx_datasource_is_enabled', 'data_sources', ['is_enabled'], unique=False)
+    op.create_index('idx_datasource_provider', 'data_sources', ['provider'], unique=False)
+    op.create_index('idx_datasource_setup_step', 'data_sources', ['setup_step'], unique=False)
     op.create_index('idx_datasource_status', 'data_sources', ['status'], unique=False)
     op.create_index('idx_datasource_sync_frequency', 'data_sources', ['sync_frequency'], unique=False)
     op.create_index('idx_datasource_type', 'data_sources', ['type'], unique=False)
+    op.create_index('idx_datasource_type_provider', 'data_sources', ['type', 'provider'], unique=False)
     op.create_index(op.f('ix_data_sources_id'), 'data_sources', ['id'], unique=False)
     op.create_table('inventory_history',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -581,6 +595,31 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('user_id', 'permission_id')
     )
+    op.create_table('user_settings',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('user_id', sa.Integer(), nullable=False),
+    sa.Column('display_name', sa.String(length=255), nullable=True),
+    sa.Column('language', sa.String(length=50), nullable=True),
+    sa.Column('timezone', sa.String(length=100), nullable=True),
+    sa.Column('date_format', sa.String(length=20), nullable=True),
+    sa.Column('default_landing_page', sa.String(length=100), nullable=True),
+    sa.Column('use_24hour_time', sa.Boolean(), nullable=True),
+    sa.Column('dark_mode', sa.Boolean(), nullable=True),
+    sa.Column('notification_channels', sa.JSON(), nullable=True),
+    sa.Column('notification_modules', sa.JSON(), nullable=True),
+    sa.Column('session_timeout_alerts', sa.Boolean(), nullable=True),
+    sa.Column('two_factor_enabled', sa.Boolean(), nullable=True),
+    sa.Column('two_factor_secret', sa.String(length=255), nullable=True),
+    sa.Column('recovery_codes', sa.JSON(), nullable=True),
+    sa.Column('two_factor_enabled_at', sa.DateTime(), nullable=True),
+    sa.Column('avatar_url', sa.String(length=500), nullable=True),
+    sa.Column('created_at', sa.DateTime(), nullable=True),
+    sa.Column('updated_at', sa.DateTime(), nullable=True),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('user_id')
+    )
+    op.create_index(op.f('ix_user_settings_id'), 'user_settings', ['id'], unique=False)
     op.create_table('connection_history',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('datasource_id', sa.Integer(), nullable=False),
@@ -596,6 +635,22 @@ def upgrade() -> None:
     op.create_index('idx_connection_history_started_at', 'connection_history', ['started_at'], unique=False)
     op.create_index('idx_connection_history_status', 'connection_history', ['status'], unique=False)
     op.create_index(op.f('ix_connection_history_id'), 'connection_history', ['id'], unique=False)
+    op.create_table('forecast_configurations',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('model_registry_id', sa.String(length=36), nullable=True),
+    sa.Column('forecast_horizon', sa.Integer(), nullable=True),
+    sa.Column('seasonality', sa.Boolean(), nullable=True),
+    sa.Column('default_dataset', sa.String(length=255), nullable=True),
+    sa.Column('default_region', sa.String(length=100), nullable=True),
+    sa.Column('default_sku', sa.String(length=100), nullable=True),
+    sa.Column('default_warehouse', sa.String(length=100), nullable=True),
+    sa.Column('created_at', sa.DateTime(), nullable=True),
+    sa.Column('updated_at', sa.DateTime(), nullable=True),
+    sa.ForeignKeyConstraint(['model_registry_id'], ['model_registry.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_index('idx_forecast_config_model', 'forecast_configurations', ['model_registry_id'], unique=False)
+    op.create_index(op.f('ix_forecast_configurations_id'), 'forecast_configurations', ['id'], unique=False)
     op.create_table('forecast_jobs',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('job_id', sa.String(length=36), nullable=False),
@@ -862,11 +917,33 @@ def upgrade() -> None:
     op.create_index('idx_upload_jobs_upload', 'upload_jobs', ['upload_id'], unique=False)
     op.create_index(op.f('ix_upload_jobs_id'), 'upload_jobs', ['id'], unique=False)
     op.create_index(op.f('ix_upload_jobs_job_id'), 'upload_jobs', ['job_id'], unique=True)
+    op.create_table('user_sessions',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('user_id', sa.Integer(), nullable=False),
+    sa.Column('session_id', sa.String(length=255), nullable=False),
+    sa.Column('device', sa.String(length=255), nullable=True),
+    sa.Column('browser', sa.String(length=100), nullable=True),
+    sa.Column('os', sa.String(length=100), nullable=True),
+    sa.Column('ip_address', sa.String(length=45), nullable=True),
+    sa.Column('location', sa.String(length=255), nullable=True),
+    sa.Column('user_agent', sa.Text(), nullable=True),
+    sa.Column('refresh_token_id', sa.Integer(), nullable=True),
+    sa.Column('is_active', sa.Boolean(), nullable=True),
+    sa.Column('is_current', sa.Boolean(), nullable=True),
+    sa.Column('expires_at', sa.DateTime(), nullable=False),
+    sa.Column('last_active_at', sa.DateTime(), nullable=True),
+    sa.Column('created_at', sa.DateTime(), nullable=True),
+    sa.ForeignKeyConstraint(['refresh_token_id'], ['refresh_tokens.id'], ),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_index(op.f('ix_user_sessions_id'), 'user_sessions', ['id'], unique=False)
+    op.create_index(op.f('ix_user_sessions_session_id'), 'user_sessions', ['session_id'], unique=True)
     op.create_table('forecast_job_steps',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('forecast_job_id', sa.Integer(), nullable=True),
     sa.Column('step_number', sa.Integer(), nullable=False),
-    sa.Column('step_name', sa.Enum('LOADING_DATA', 'LOADING_MODEL', 'VALIDATING_DATA', 'RUNNING_MODEL', 'GENERATING_OUTPUT', 'SAVING_RESULTS', 'COMPLETED', name='forecastjobstep'), nullable=False),
+    sa.Column('step_name', sa.Enum('FETCHING_DATA', 'LOADING_CONFIG', 'RUNNING_MODEL', 'GENERATING_OUTPUT', 'SAVING_RESULTS', 'COMPLETED', name='forecastjobstep'), nullable=False),
     sa.Column('status', sa.String(length=50), nullable=True),
     sa.Column('progress', sa.Float(), nullable=True),
     sa.Column('started_at', sa.DateTime(), nullable=True),
@@ -1481,6 +1558,9 @@ def downgrade() -> None:
     op.drop_index('idx_forecast_job_steps_status', table_name='forecast_job_steps')
     op.drop_index('idx_forecast_job_steps_job', table_name='forecast_job_steps')
     op.drop_table('forecast_job_steps')
+    op.drop_index(op.f('ix_user_sessions_session_id'), table_name='user_sessions')
+    op.drop_index(op.f('ix_user_sessions_id'), table_name='user_sessions')
+    op.drop_table('user_sessions')
     op.drop_index(op.f('ix_upload_jobs_job_id'), table_name='upload_jobs')
     op.drop_index(op.f('ix_upload_jobs_id'), table_name='upload_jobs')
     op.drop_index('idx_upload_jobs_upload', table_name='upload_jobs')
@@ -1538,11 +1618,16 @@ def downgrade() -> None:
     op.drop_index('idx_forecast_jobs_model_registry_id', table_name='forecast_jobs')
     op.drop_index('idx_forecast_jobs_created_at', table_name='forecast_jobs')
     op.drop_table('forecast_jobs')
+    op.drop_index(op.f('ix_forecast_configurations_id'), table_name='forecast_configurations')
+    op.drop_index('idx_forecast_config_model', table_name='forecast_configurations')
+    op.drop_table('forecast_configurations')
     op.drop_index(op.f('ix_connection_history_id'), table_name='connection_history')
     op.drop_index('idx_connection_history_status', table_name='connection_history')
     op.drop_index('idx_connection_history_started_at', table_name='connection_history')
     op.drop_index('idx_connection_history_datasource', table_name='connection_history')
     op.drop_table('connection_history')
+    op.drop_index(op.f('ix_user_settings_id'), table_name='user_settings')
+    op.drop_table('user_settings')
     op.drop_table('user_permissions')
     op.drop_index(op.f('ix_uploads_id'), table_name='uploads')
     op.drop_index('idx_upload_uploaded_by', table_name='uploads')
@@ -1617,9 +1702,12 @@ def downgrade() -> None:
     op.drop_index('idx_inventory_history_created_at', table_name='inventory_history')
     op.drop_table('inventory_history')
     op.drop_index(op.f('ix_data_sources_id'), table_name='data_sources')
+    op.drop_index('idx_datasource_type_provider', table_name='data_sources')
     op.drop_index('idx_datasource_type', table_name='data_sources')
     op.drop_index('idx_datasource_sync_frequency', table_name='data_sources')
     op.drop_index('idx_datasource_status', table_name='data_sources')
+    op.drop_index('idx_datasource_setup_step', table_name='data_sources')
+    op.drop_index('idx_datasource_provider', table_name='data_sources')
     op.drop_index('idx_datasource_is_enabled', table_name='data_sources')
     op.drop_index('idx_datasource_health_score', table_name='data_sources')
     op.drop_index('idx_datasource_health', table_name='data_sources')

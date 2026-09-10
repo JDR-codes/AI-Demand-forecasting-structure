@@ -235,6 +235,20 @@ class ExecuteRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class BulkExecuteRequest(BaseModel):
+    recommendation_ids: List[int]
+    notes: Optional[str] = None
+
+
+class BulkIgnoreRequest(BaseModel):
+    recommendation_ids: List[int]
+    reason: Optional[str] = None
+
+
+class BulkSummaryRequest(BaseModel):
+    recommendation_ids: List[int]
+
+
 class BulkActionResponse(BaseModel):
     success_count: int
     failed_count: int
@@ -250,6 +264,15 @@ class ExecuteSummaryResponse(BaseModel):
     critical_actions: int
     average_confidence: float
     by_priority: Dict[str, int]
+
+
+class BulkSummaryResponse(BaseModel):
+    total_recommendations: int
+    critical_actions: int
+    estimated_savings: float
+    average_confidence: float
+    by_priority: Dict[str, int] = Field(default_factory=dict)
+    by_category: Optional[Dict[str, int]] = Field(default_factory=dict)
 
 
 # ============================================================================

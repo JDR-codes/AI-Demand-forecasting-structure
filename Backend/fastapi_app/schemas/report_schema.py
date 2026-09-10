@@ -4,6 +4,13 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
+class OverviewResponse(BaseModel):
+    kpi: Dict[str, Any]
+    demand_vs_forecast: List[Dict[str, Any]]
+    forecast_accuracy_trend: List[Dict[str, Any]]
+    monthly_business_impact: List[Dict[str, Any]]
+
+
 class ReportGenerateRequest(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
@@ -12,17 +19,16 @@ class ReportGenerateRequest(BaseModel):
         description=(
             "One of: executive_summary | demand_summary | forecast_summary | "
             "model_performance | inventory_health | stockout_risk | "
-            "recommendation_summary | scenario_comparison | full_system | "
-            "custom_report"
+            "simulation_report | custom_report"
         ),
     )
-    format: Optional[str] = Field(default="json", description="json, csv, pdf, or excel")
+    format: Optional[str] = Field(default="pdf", description="pdf, excel, or csv (also json)")
     parameters: Optional[Dict[str, Any]] = Field(
         default=None,
         description=(
-            "Optional filters. E.g. {\"sku\": \"SKU-001\", \"region\": \"West\", "
-            "\"category\": \"Electronics\", \"date_range\": \"last_30_days\", "
-            "\"limit\": 50}"
+            "Optional filters and configuration. E.g. {\"sku\": \"SKU-001\", \"region\": \"West\", "
+            "\"category\": \"Electronics\", \"date_range\": \"12_months\", "
+            "\"sections\": [\"demand_summary\", \"inventory_health\"], \"limit\": 50}"
         ),
     )
 
@@ -86,3 +92,4 @@ class SKUDetailsResponse(BaseModel):
     sales_by_region: Dict[str, Any]
     stock_by_warehouse: Dict[str, Any]
     monthly_performance: List[Dict[str, Any]]
+    

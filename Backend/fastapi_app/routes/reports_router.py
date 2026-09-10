@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 from typing import List, Optional
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from fastapi_app.schemas.report_schema import (
     ReportResponse,
     SKUPerformanceResponse,
     SKUDetailsResponse,
+    OverviewResponse,
 )
 from fastapi_app.services.report.report_service import ReportService
 
@@ -28,11 +29,34 @@ def list_reports(
     current_user: User = Depends(require_permission_dep("reports:read")),
 ):
     """
-    GET /api/v1/reports
+    GET /api/reports
 
     Return all previously generated reports (newest first), optionally filtered by search query or category/type.
     """
     return ReportService.list_reports(db, search=search, category=category, skip=skip, limit=limit)
+
+
+@router.get("/overview", response_model=OverviewResponse)
+def get_reports_overview(
+    region: Optional[str] = None,
+    category: Optional[str] = None,
+    date_range: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("reports:read")),
+):
+    """
+    GET /api/reports/overview?region=West&category=Electronics&date_range=12_months
+
+    Full data payload for the Figma Reports Overview landing page:
+    - 4 Core KPI cards (Total Revenue Impact, Average Accuracy, Stockouts Prevented, Overstock Reduced)
+    - 12-Month Demand vs Forecast chart data
+    - 12-Month Forecast Accuracy Trend curve
+    - Monthly Business Impact Summary table
+    """
+    return ReportService.get_overview(
+        db, region=region, category=category, date_range=date_range
+    )
+
 
 
 @router.post("/generate", response_model=ReportResponse)
@@ -44,30 +68,17 @@ def generate_report(
     """
     POST /api/reports/generate
 
-    report_type options:
-    - `executive_summary` — high-level KPIs and insights only
-    - `demand_summary` — demand overview, trends, key drivers
-    - `forecast_summary` — all forecasts (filter by sku / warehouse / region)
-    - `model_performance` — accuracy and diagnostics per forecasting model
-    - `inventory_health` — warehouse stock, reorder points, excess stock, transfers, safety stock
-    - `stockout_risk` — at-risk SKUs and recommendations
-    - `recommendation_summary` — procurement/reorder recommendations (filter by status / priority)
-    - `scenario_comparison` — all scenarios with run outputs and side-by-side comparison
-    - `full_system` — all sections combined with an executive summary
-    - `custom_report` — pass `parameters.sections` to pick which sections to include
+    The 8 Figma report_type templates:
+    1. `executive_summary` — High-level KPI summary, demand drivers, and risk factors
+    2. `demand_summary` — Demand trends, actual vs predicted demand
+    3. `forecast_summary` — All forecasts (filter by sku / warehouse / region / date range)
+    4. `model_performance` — Accuracy and statistical metrics per forecasting model
+    5. `inventory_health` — Warehouse stock, urgent reorders, excess stock, carrying costs
+    6. `stockout_risk` — At-risk SKUs and days until stockout
+    7. `simulation_report` — Scenario comparison and simulated parameters
+    8. `custom_report` — Parameterized custom sections (pass `parameters.sections`)
 
-    format: `json` (default) | `csv` | `pdf` | `excel`
-
-    parameters examples:
-    ```json
-    {
-      "sku": "SKU-001",
-      "region": "West",
-      "category": "Electronics",
-      "date_range": "last_30_days",
-      "limit": 50
-    }
-    ```
+    format: `pdf` (default) | `excel` | `csv` (also `json`)
     """
     try:
         report = ReportService.generate_report(db, payload, user_id=current_user.id)
@@ -79,15 +90,18 @@ def generate_report(
 @router.get("/sku-performance", response_model=List[SKUPerformanceResponse])
 def get_sku_performance(
     search: Optional[str] = None,
+    category: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 50,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission_dep("reports:read")),
 ):
     """
     GET /api/reports/sku-performance
 
-    Get SKU performance statistics for SKU reports grid tab.
+    Get SKU performance statistics for SKU reports grid tab with search, category filter, and pagination.
     """
-    return ReportService.get_sku_performance(db, search=search)
+    return ReportService.get_sku_performance(db, search=search, category=category, skip=skip, limit=limit)
 
 
 @router.get("/sku-details/{sku}", response_model=SKUDetailsResponse)
@@ -99,33 +113,12 @@ def get_sku_details(
     """
     GET /api/reports/sku-details/{sku}
 
-    Get detailed analysis of a single SKU.
+    Get detailed analysis of a single SKU dynamically from database records.
     """
     res = ReportService.get_sku_details(db, sku)
     if not res:
-        raise HTTPException(status_code=404, detail="SKU details not found")
+        raise HTTPException(status_code=404, detail=f"SKU '{sku}' details not found")
     return res
-
-
-@router.get("/overview-metrics", response_model=dict)
-def get_overview_metrics(
-    region: Optional[str] = None,
-    category: Optional[str] = None,
-    date_range: Optional[str] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission_dep("reports:read")),
-):
-    """
-    GET /api/reports/overview-metrics?region=West&category=Electronics&date_range=last_30_days
-
-    Live KPI cards for the Reports landing page header
-    (Total Revenue Impact, Average Forecast Accuracy, Stockouts Prevented,
-    Overstock Reduced) — computed fresh from current DB state, independent
-    of any specific generated report. All filters are optional.
-    """
-    return ReportService.get_overview_metrics(
-        db, region=region, category=category, date_range=date_range
-    )
 
 
 @router.get("/{report_id}", response_model=ReportResponse)
@@ -135,7 +128,7 @@ def get_report(
     current_user: User = Depends(require_permission_dep("reports:read")),
 ):
     """
-    GET /api/v1/reports/{report_id}
+    GET /api/reports/{report_id}
 
     Retrieve a specific report by id including its full data payload.
     """
@@ -143,6 +136,23 @@ def get_report(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     return report
+
+
+@router.delete("/{report_id}")
+def delete_report(
+    report_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("reports:generate")),
+):
+    """
+    DELETE /api/reports/{report_id}
+
+    Delete a generated report by ID from history.
+    """
+    success = ReportService.delete_report(db, report_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"message": f"Report {report_id} deleted successfully."}
 
 
 @router.get("/{report_id}/download")
@@ -153,7 +163,7 @@ def download_report(
     current_user: User = Depends(require_permission_dep("reports:read")),
 ):
     """
-    GET /api/v1/reports/{report_id}/download
+    GET /api/reports/{report_id}/download
 
     Download the report as a file attachment. Supports format overrides (pdf, excel, csv, json).
     """

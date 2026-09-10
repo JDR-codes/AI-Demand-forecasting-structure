@@ -1,15 +1,17 @@
 #fastapi_app/services/inventory/excess_stock_service.py
 """
-Excess Stock Service - Identifies excess inventory.
+Excess Stock Service - Identifies excess inventory using forecast demand.
 """
+
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 
-from fastapi_app.models.inventory_model import WarehouseInventory, ExcessStock
+from fastapi_app.models.inventory_model import WarehouseInventory, ExcessStock, InventorySKU
+from fastapi_app.services.inventory.inventory_data_service import InventoryDataService
 
 
 class ExcessStockService:
-    """Service for identifying excess inventory."""
+    """Service for identifying excess inventory using forecast demand."""
 
     EXCESS_LEVEL_THRESHOLDS = {
         "critical": 120,
@@ -32,24 +34,47 @@ class ExcessStockService:
 
     @staticmethod
     def identify_excess_stock(db: Session) -> Dict[str, Any]:
-        """Identify all excess stock in the network."""
+        """
+        Identify all excess stock in the network using forecast demand.
+
+        IMPORTANT: If no forecast is available, skip the item entirely.
+        No fabricated demand values are used.
+        """
         excess_items = []
 
         all_inventory = db.query(WarehouseInventory).all()
 
         for warehouse_inv in all_inventory:
-            # Mock forecasted demand (simplified)
-            forecasted_demand_30days = warehouse_inv.current_stock * 0.15
+            # Get forecast demand for 30 days
+            forecast = InventoryDataService.get_forecast_demand(
+                db=db,
+                sku=warehouse_inv.sku,
+                warehouse=warehouse_inv.warehouse,
+                days=30,
+            )
+
+            # If no forecast is available, skip this item
+            # We do NOT fabricate demand values
+            if not forecast["available"]:
+                continue
+
+            forecast_30_day_demand = forecast["total_demand"]
+
+            # Get safety stock - if none exists, we cannot determine excess
+            safety_stock = warehouse_inv.safety_stock
+            if safety_stock is None:
+                # Without safety stock, we cannot calculate excess
+                continue
 
             # Calculate excess quantity
-            min_safe_level = warehouse_inv.safety_stock or warehouse_inv.current_stock * 0.1
-            excess_quantity = max(0, warehouse_inv.current_stock - forecasted_demand_30days - min_safe_level)
+            excess_quantity = max(0, warehouse_inv.current_stock - forecast_30_day_demand - safety_stock)
 
             if excess_quantity <= 0:
                 continue
 
             # Calculate days inventory on hand
-            days_inventory_on_hand = (warehouse_inv.current_stock / forecasted_demand_30days * 30) if forecasted_demand_30days > 0 else 0
+            avg_daily_demand = forecast_30_day_demand / 30 if forecast_30_day_demand > 0 else 1
+            days_inventory_on_hand = (warehouse_inv.current_stock / avg_daily_demand) if avg_daily_demand > 0 else 0
 
             if days_inventory_on_hand < ExcessStockService.EXCESS_LEVEL_THRESHOLDS["low"]:
                 continue

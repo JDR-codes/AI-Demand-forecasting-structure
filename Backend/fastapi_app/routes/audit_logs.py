@@ -72,22 +72,6 @@ def list_audit_logs(
     )
 
 
-@router.get("/{event_id}", response_model=AuditLogOut)
-def get_audit_log_detail(
-    event_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission_dep("audit:read")),
-):
-    """Get full details of a specific audit log event."""
-    log = db.query(AuditLog).filter(AuditLog.id == event_id).first()
-    if not log:
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND,
-            detail="Audit log entry not found."
-        )
-    return log
-
-
 @router.get("/export", response_model=List[AuditLogExportItem])
 def export_audit_logs(
     search: Optional[str] = Query(None, description="Search in user_email, action, detail"),
@@ -97,13 +81,10 @@ def export_audit_logs(
     date_to: Optional[datetime] = Query(None, description="Filter logs before this date"),
     limit: int = Query(10000, ge=1, le=50000, description="Maximum records to export"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission_dep("audit:read")),  # Changed from audit:manage to audit:read
+    current_user: User = Depends(require_permission_dep("audit:read")),
 ):
     """
     Export audit logs as JSON (for CSV conversion by frontend).
-    
-    Anyone who can view audit logs (audit:read) can export them.
-    audit:manage is reserved for future features like log retention configuration.
     """
     query = db.query(AuditLog)
 
@@ -133,3 +114,19 @@ def export_audit_logs(
     logs = query.order_by(AuditLog.created_at.desc()).limit(limit).all()
 
     return [AuditLogExportItem.from_orm(log) for log in logs]
+
+
+@router.get("/{event_id}", response_model=AuditLogOut)
+def get_audit_log_detail(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission_dep("audit:read")),
+):
+    """Get full details of a specific audit log event."""
+    log = db.query(AuditLog).filter(AuditLog.id == event_id).first()
+    if not log:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Audit log entry not found."
+        )
+    return log

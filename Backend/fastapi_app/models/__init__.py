@@ -155,6 +155,11 @@ from fastapi_app.models.report_model import Report
 # ============================================================================
 from fastapi_app.models.sync_schedule_model import SyncSchedule
 
+# ============================================================================
+# SETTINGS MODELS
+# ============================================================================
+from fastapi_app.models.settings_model import UserSettings, UserSession
+
 
 __all__ = [
     # Alert
@@ -261,4 +266,9 @@ __all__ = [
     
     # Sync Schedule
     'SyncSchedule',
+    
+    # Settings
+    'UserSettings',
+    'UserSession',
+
 ]

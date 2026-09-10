@@ -424,43 +424,53 @@ class RecommendationResultService:
         return [r.id for r in recs]
     
     @staticmethod
-    def get_summary_for_filter(db: Session, filter_type: str) -> Dict[str, Any]:
-        """Get summary for execute dialog."""
-        ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
-        if not ids:
+    def get_summary_by_ids(db: Session, recommendation_ids: List[int]) -> Dict[str, Any]:
+        """Get summary preview for specific recommendation IDs."""
+        if not recommendation_ids:
             return {
                 "total_recommendations": 0,
                 "categories": {},
-                "estimated_savings": 0,
+                "estimated_savings": 0.0,
                 "critical_actions": 0,
-                "average_confidence": 0,
-                "by_priority": {}
+                "average_confidence": 0.0,
+                "by_priority": {},
+                "by_category": {}
             }
         
-        recs = db.query(RecommendationResult).filter(RecommendationResult.id.in_(ids)).all()
+        recs = db.query(RecommendationResult).filter(RecommendationResult.id.in_(recommendation_ids)).all()
+        if not recs:
+            return {
+                "total_recommendations": 0,
+                "categories": {},
+                "estimated_savings": 0.0,
+                "critical_actions": 0,
+                "average_confidence": 0.0,
+                "by_priority": {},
+                "by_category": {}
+            }
         
         categories = {}
         by_priority = {}
-        total_savings = 0
-        total_confidence = 0
+        total_savings = 0.0
+        total_confidence = 0.0
         critical_count = 0
         
         for rec in recs:
-            cat = rec.category.value if hasattr(rec.category, 'value') else str(rec.category)
+            cat = rec.category.value if hasattr(rec.category, 'value') and rec.category else str(rec.category or "other")
             categories[cat] = categories.get(cat, 0) + 1
             
-            priority = rec.priority.value if hasattr(rec.priority, 'value') else str(rec.priority)
+            priority = rec.priority.value if hasattr(rec.priority, 'value') and rec.priority else str(rec.priority or "medium")
             by_priority[priority] = by_priority.get(priority, 0) + 1
             
             if rec.estimated_savings:
-                total_savings += rec.estimated_savings
+                total_savings += float(rec.estimated_savings)
             if rec.ai_confidence:
-                total_confidence += rec.ai_confidence
+                total_confidence += float(rec.ai_confidence)
             
-            if rec.priority == RecommendationResultPriority.CRITICAL:
+            if rec.priority == RecommendationResultPriority.CRITICAL or priority == "critical":
                 critical_count += 1
         
-        avg_confidence = total_confidence / len(recs) if recs else 0
+        avg_confidence = total_confidence / len(recs) if recs else 0.0
         
         return {
             "total_recommendations": len(recs),
@@ -468,5 +478,12 @@ class RecommendationResultService:
             "estimated_savings": round(total_savings, 2),
             "critical_actions": critical_count,
             "average_confidence": round(avg_confidence, 1),
-            "by_priority": by_priority
+            "by_priority": by_priority,
+            "by_category": categories
         }
+
+    @staticmethod
+    def get_summary_for_filter(db: Session, filter_type: str) -> Dict[str, Any]:
+        """Get summary for execute dialog."""
+        ids = RecommendationResultService.get_ids_by_filter(db, filter_type)
+        return RecommendationResultService.get_summary_by_ids(db, ids)

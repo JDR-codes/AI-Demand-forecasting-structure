@@ -250,6 +250,21 @@ class ConnectionManager:
         """Thread-safe synchronous dashboard update for background workers."""
         coro = self.send_dashboard_update(data)
         return self.run_async(coro)
+
+    async def send_recommendation_update(self, data: dict):
+        """Send a recommendation channel update."""
+        message = {
+            "type": "recommendation_update",
+            "data": data,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        await self.send_to_channel("recommendations", message)
+        await self.send_to_channel("dashboard", message)
+
+    def send_recommendation_update_sync(self, data: dict):
+        """Thread-safe synchronous recommendation update for background workers."""
+        coro = self.send_recommendation_update(data)
+        return self.run_async(coro)
     
     def get_connections_count(self) -> Dict[str, int]:
         """Get connection counts by channel."""

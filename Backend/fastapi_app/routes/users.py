@@ -183,6 +183,35 @@ def invite_user_endpoint(
         )
 
 
+# GET /api/users
+@router.get("", response_model=List[UserManagementOut])
+def list_users_endpoint(
+    search: Optional[str] = Query(None, description="Search by user name or email"),
+    role_id: Optional[int] = Query(None, description="Filter by role ID"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_users_read),
+):
+    """List all users with optional search, role filter, active status filter, and pagination."""
+    users = list_users(
+        db=db,
+        search=search,
+        role_id=role_id,
+        is_active=is_active,
+        skip=skip,
+        limit=limit,
+    )
+    result = []
+    for u in users:
+        out = UserManagementOut.model_validate(u)
+        out.actions_today = get_actions_today_count(db, u.id)
+        out.modules = get_accessible_modules(u)
+        result.append(out)
+    return result
+
+
 # POST /api/users
 @router.post("", response_model=UserManagementOut, status_code=status.HTTP_201_CREATED)
 def create_user_endpoint(
